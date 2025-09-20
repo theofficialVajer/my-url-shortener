@@ -135,7 +135,7 @@ HOME_TEMPLATE = '''
         {% endif %}
         
         <div class="footer">
-            <p>Made with ❤️ using Flask • Hosted on Render</p>
+            <p>Made with ❤️ by theofficialVajer</p>
         </div>
     </div>
 
