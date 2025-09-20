@@ -1,3 +1,5 @@
+# Save this as: requirements.txt
 Flask==2.3.3
 validators==0.22.0
 gunicorn==21.2.0
+qrcode[pil]==7.4.2

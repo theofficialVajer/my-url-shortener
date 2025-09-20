@@ -1,11 +1,14 @@
-# Save this as: app.py (Replace your existing app.py)
+# Save this as: app.py (Final version with QR Code Generator)
 
-from flask import Flask, request, redirect, render_template_string, jsonify
+from flask import Flask, request, redirect, render_template_string, jsonify, send_file
 import sqlite3
 import random
 import string
 import validators
 import os
+import qrcode
+import io
+import base64
 from datetime import datetime
 
 app = Flask(__name__)
@@ -30,7 +33,27 @@ def generate_short_code(length=6):
     chars = string.ascii_letters + string.digits
     return ''.join(random.choice(chars) for _ in range(length))
 
-# HTML template (updated for production)
+def generate_qr_code(url):
+    """Generate QR code for a URL and return as base64 string"""
+    qr = qrcode.QRCode(
+        version=1,
+        error_correction=qrcode.constants.ERROR_CORRECT_L,
+        box_size=10,
+        border=4,
+    )
+    qr.add_data(url)
+    qr.make(fit=True)
+    
+    img = qr.make_image(fill_color="black", back_color="white")
+    
+    # Convert to base64 string
+    buffer = io.BytesIO()
+    img.save(buffer, format='PNG')
+    buffer.seek(0)
+    img_str = base64.b64encode(buffer.getvalue()).decode()
+    return img_str
+
+# HTML template with QR code generator
 HOME_TEMPLATE = '''
 <!DOCTYPE html>
 <html>
@@ -40,14 +63,25 @@ HOME_TEMPLATE = '''
     <style>
         body { 
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
-            max-width: 700px; margin: 30px auto; padding: 20px;
+            margin: 0; padding: 20px;
             background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            min-height: 100vh; margin: 0; display: flex; align-items: center; justify-content: center;
+            min-height: 100vh; display: flex; align-items: center; justify-content: center;
+        }
+        .main-wrapper {
+            display: flex; gap: 30px; width: 100%; max-width: 1100px; align-items: flex-start;
         }
         .container { 
             background: white; padding: 40px; border-radius: 15px; 
             box-shadow: 0 15px 35px rgba(0,0,0,0.1); width: 100%; max-width: 500px;
         }
+        .sidebar {
+            background: rgba(255,255,255,0.15); backdrop-filter: blur(10px);
+            padding: 30px; border-radius: 15px; min-width: 320px;
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+        .sidebar h3 { color: white; margin-top: 0; font-size: 1.2em; }
+        .sidebar p, .sidebar li { color: rgba(255,255,255,0.9); font-size: 0.9em; line-height: 1.6; }
+        .sidebar ul { padding-left: 20px; }
         h1 { color: #333; text-align: center; margin-bottom: 30px; }
         .server-info { 
             background: #e8f4f8; padding: 15px; border-radius: 8px; 
@@ -63,6 +97,7 @@ HOME_TEMPLATE = '''
             background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
             color: white; padding: 12px 25px; border: none; border-radius: 8px; 
             cursor: pointer; font-size: 16px; width: 100%; font-weight: bold;
+            transition: all 0.3s ease;
         }
         button:hover { transform: translateY(-2px); box-shadow: 0 5px 15px rgba(0,0,0,0.2); }
         .result { 
@@ -76,7 +111,7 @@ HOME_TEMPLATE = '''
         }
         .copy-btn { 
             background: #28a745; padding: 8px 15px; font-size: 14px; 
-            margin-top: 10px; width: auto;
+            margin-top: 10px; width: auto; margin-right: 10px;
         }
         .stats { margin-top: 15px; font-size: 0.85em; color: #666; }
         .url-list { margin-top: 30px; }
@@ -88,54 +123,158 @@ HOME_TEMPLATE = '''
         .url-item .original { color: #666; font-size: 0.9em; margin-top: 5px; word-break: break-all; }
         .url-item .stats { font-size: 0.8em; color: #999; margin-top: 8px; }
         .footer { text-align: center; margin-top: 30px; font-size: 0.8em; color: #666; }
-        @media (max-width: 600px) {
+        
+        /* QR Code Styles */
+        .qr-section {
+            background: rgba(255,255,255,0.2); padding: 20px; border-radius: 12px;
+            margin: 20px 0; text-align: center;
+        }
+        .qr-code-img {
+            background: white; padding: 15px; border-radius: 10px;
+            display: inline-block; margin: 15px 0;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+        }
+        .qr-code-img img {
+            display: block; max-width: 200px; height: auto;
+        }
+        .qr-buttons {
+            display: flex; gap: 10px; justify-content: center; margin-top: 15px;
+        }
+        .qr-btn {
+            background: #28a745; color: white; padding: 10px 15px;
+            border: none; border-radius: 6px; cursor: pointer;
+            font-size: 14px; text-decoration: none;
+            display: inline-block;
+        }
+        .qr-btn:hover { background: #218838; color: white; text-decoration: none; }
+        .tip-box {
+            background: rgba(255,255,255,0.1); border-left: 3px solid #28a745;
+            padding: 15px; margin: 15px 0; border-radius: 0 8px 8px 0;
+        }
+        .feature-list {
+            background: rgba(255,255,255,0.1); padding: 15px; border-radius: 8px;
+            margin: 15px 0;
+        }
+        
+        @media (max-width: 900px) {
+            .main-wrapper { flex-direction: column; }
+            .sidebar { min-width: auto; }
             body { padding: 10px; }
             .container { padding: 20px; }
+            .qr-buttons { flex-direction: column; }
         }
     </style>
 </head>
 <body>
-    <div class="container">
-        <h1>🔗 My URL Shortener</h1>
-        
-        <div class="server-info">
-            <strong>🌐 Live on Render!</strong><br>
-            {{ base_url }}<br>
-            <small>Share this URL with anyone!</small>
-        </div>
-        
-        <form method="POST">
-            <input type="url" name="url" placeholder="Enter your long URL here..." required>
-            <br>
-            <button type="submit">Shorten URL</button>
-        </form>
-        
-        {% if short_url %}
-        <div class="result">
-            <strong>✅ Your shortened URL:</strong>
-            <div class="url-display">{{ short_url }}</div>
-            <button class="copy-btn" onclick="copyToClipboard('{{ short_url }}')">📋 Copy URL</button>
-            <div class="stats">
-                <a href="/stats/{{ short_code }}" target="_blank">📊 View Stats</a>
+    <div class="main-wrapper">
+        <div class="container">
+            <h1>🔗 My URL Shortener</h1>
+            
+            <div class="server-info">
+                <strong>🌐 Live on Render!</strong><br>
+                {{ base_url }}<br>
+                <small>Share this URL with anyone!</small>
+            </div>
+            
+            <form method="POST">
+                <input type="url" name="url" placeholder="Enter your long URL here..." required>
+                <br>
+                <button type="submit">Shorten URL</button>
+            </form>
+            
+            {% if short_url %}
+            <div class="result">
+                <strong>✅ Your shortened URL:</strong>
+                <div class="url-display">{{ short_url }}</div>
+                <button class="copy-btn" onclick="copyToClipboard('{{ short_url }}')">📋 Copy URL</button>
+                <button class="copy-btn" onclick="generateQR('{{ short_url }}', '{{ short_code }}')">🔲 Generate QR</button>
+                <div class="stats">
+                    <a href="/stats/{{ short_code }}" target="_blank">📊 View Stats</a>
+                </div>
+                
+                <!-- QR Code Display (hidden initially) -->
+                <div id="qr-display-{{ short_code }}" class="qr-section" style="display: none;">
+                    <h4 style="color: white; margin-top: 0;">📱 QR Code</h4>
+                    <div class="qr-code-img" id="qr-code-{{ short_code }}"></div>
+                    <div class="qr-buttons">
+                        <button class="qr-btn" onclick="downloadQR('{{ short_code }}')">📥 Download</button>
+                        <button class="qr-btn" onclick="copyQRImage('{{ short_code }}')">📋 Copy Image</button>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+            
+            {% if recent_urls %}
+            <div class="url-list">
+                <h3>📝 Recent URLs</h3>
+                {% for url in recent_urls %}
+                <div class="url-item">
+                    <div class="short">{{ base_url }}/{{ url.short_code }} 
+                        <button class="qr-btn" style="margin-left: 10px; padding: 5px 10px; font-size: 12px;" 
+                                onclick="generateQR('{{ base_url }}/{{ url.short_code }}', '{{ url.short_code }}')">🔲 QR</button>
+                    </div>
+                    <div class="original">{{ url.original_url }}</div>
+                    <div class="stats">👆 {{ url.click_count }} clicks • {{ url.created_at }}</div>
+                    
+                    <!-- QR Code Display for recent URLs -->
+                    <div id="qr-display-{{ url.short_code }}" class="qr-section" style="display: none;">
+                        <div class="qr-code-img" id="qr-code-{{ url.short_code }}"></div>
+                        <div class="qr-buttons">
+                            <button class="qr-btn" onclick="downloadQR('{{ url.short_code }}')">📥 Download</button>
+                        </div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+            
+            <div class="footer">
+                <p>Made with ❤️ by theofficialVajer</p>
             </div>
         </div>
-        {% endif %}
         
-        {% if recent_urls %}
-        <div class="url-list">
-            <h3>📝 Recent URLs</h3>
-            {% for url in recent_urls %}
-            <div class="url-item">
-                <div class="short">{{ base_url }}/{{ url.short_code }}</div>
-                <div class="original">{{ url.original_url }}</div>
-                <div class="stats">👆 {{ url.click_count }} clicks • {{ url.created_at }}</div>
+        <!-- Right Sidebar -->
+        <div class="sidebar">
+            <h3>🔲 QR Code Generator</h3>
+            <div class="tip-box">
+                <h4 style="color: white; margin-top: 0;">How to use:</h4>
+                <ol style="color: rgba(255,255,255,0.9);">
+                    <li>Shorten your URL</li>
+                    <li>Click "🔲 Generate QR"</li>
+                    <li>Download or copy the QR code</li>
+                    <li>Share anywhere!</li>
+                </ol>
             </div>
-            {% endfor %}
-        </div>
-        {% endif %}
-        
-        <div class="footer">
-            <p>Made with ❤️ by theofficialVajer</p>
+            
+            <div class="feature-list">
+                <h4 style="color: white; margin-top: 0;">🌟 QR Features</h4>
+                <ul>
+                    <li>✅ High-quality PNG format</li>
+                    <li>✅ Perfect for print & digital</li>
+                    <li>✅ Instant download</li>
+                    <li>✅ Mobile-optimized scanning</li>
+                </ul>
+            </div>
+            
+            <div class="tip-box">
+                <h4 style="color: white; margin-top: 0;">💡 Pro Tips</h4>
+                <ul>
+                    <li>QR codes work great on business cards</li>
+                    <li>Perfect for event flyers</li>
+                    <li>Add to social media posts</li>
+                    <li>Print on merchandise</li>
+                </ul>
+            </div>
+            
+            <div class="feature-list">
+                <h4 style="color: white; margin-top: 0;">🔗 Other Features</h4>
+                <ul>
+                    <li>✅ Click tracking</li>
+                    <li>✅ No registration needed</li>
+                    <li>✅ Mobile friendly</li>
+                    <li>✅ API access available</li>
+                </ul>
+            </div>
         </div>
     </div>
 
@@ -144,6 +283,59 @@ HOME_TEMPLATE = '''
             navigator.clipboard.writeText(text).then(function() {
                 alert('URL copied to clipboard! 🎉');
             });
+        }
+        
+        function generateQR(url, shortCode) {
+            // Show loading
+            const qrDisplay = document.getElementById(`qr-display-${shortCode}`);
+            const qrCodeDiv = document.getElementById(`qr-code-${shortCode}`);
+            
+            qrDisplay.style.display = 'block';
+            qrCodeDiv.innerHTML = '<p style="color: #333;">Generating QR code...</p>';
+            
+            // Fetch QR code from server
+            fetch('/qr/' + shortCode)
+                .then(response => response.json())
+                .then(data => {
+                    if (data.qr_code) {
+                        qrCodeDiv.innerHTML = `<img src="data:image/png;base64,${data.qr_code}" alt="QR Code" id="qr-img-${shortCode}">`;
+                    } else {
+                        qrCodeDiv.innerHTML = '<p style="color: red;">Error generating QR code</p>';
+                    }
+                })
+                .catch(error => {
+                    qrCodeDiv.innerHTML = '<p style="color: red;">Error generating QR code</p>';
+                });
+        }
+        
+        function downloadQR(shortCode) {
+            const img = document.getElementById(`qr-img-${shortCode}`);
+            if (img) {
+                const link = document.createElement('a');
+                link.href = img.src;
+                link.download = `qr-code-${shortCode}.png`;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            }
+        }
+        
+        function copyQRImage(shortCode) {
+            const img = document.getElementById(`qr-img-${shortCode}`);
+            if (img) {
+                // Convert base64 to blob and copy to clipboard
+                fetch(img.src)
+                    .then(res => res.blob())
+                    .then(blob => {
+                        navigator.clipboard.write([
+                            new ClipboardItem({ 'image/png': blob })
+                        ]);
+                        alert('QR code image copied to clipboard! 📋');
+                    })
+                    .catch(err => {
+                        alert('Could not copy image. Try downloading instead.');
+                    });
+            }
         }
     </script>
 </body>
@@ -185,7 +377,7 @@ def home():
         
         short_url = f"{base_url}/{short_code}"
         
-        # Get recent URLs for display
+        # Get recent URLs for display + stats
         conn = sqlite3.connect('urls.db')
         cursor = conn.cursor()
         cursor.execute('SELECT short_code, original_url, created_at, click_count FROM urls ORDER BY created_at DESC LIMIT 5')
@@ -240,6 +432,23 @@ def redirect_url(short_code):
     else:
         conn.close()
         return "<h1>404 - URL not found</h1><p>The short URL you're looking for doesn't exist.</p>", 404
+
+@app.route('/qr/<short_code>')
+def generate_qr_endpoint(short_code):
+    """Generate QR code for a shortened URL"""
+    conn = sqlite3.connect('urls.db')
+    cursor = conn.cursor()
+    cursor.execute('SELECT original_url FROM urls WHERE short_code = ?', (short_code,))
+    result = cursor.fetchone()
+    conn.close()
+    
+    if result:
+        base_url = request.host_url.rstrip('/')
+        short_url = f"{base_url}/{short_code}"
+        qr_code = generate_qr_code(short_url)
+        return jsonify({'qr_code': qr_code, 'short_url': short_url})
+    else:
+        return jsonify({'error': 'URL not found'}), 404
 
 @app.route('/stats/<short_code>')
 def url_stats(short_code):
